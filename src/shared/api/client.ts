@@ -16,6 +16,7 @@ export interface ApiRequestOptions<TBody = unknown, TResponse = unknown> {
   dedupeKey?: string;
   responseType?: ApiResponseType;
   authPolicy?: AuthPolicy;
+  credentials?: RequestCredentials;
   decode?: (value: unknown) => TResponse;
 }
 
@@ -212,6 +213,7 @@ export function createApiClient(config: ApiClientConfig = {}): ApiClient {
                 ? (options.body as BodyInit)
                 : JSON.stringify(options.body),
           signal: options.signal,
+          ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
         });
 
         if (!response.ok) {
