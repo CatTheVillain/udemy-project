@@ -1158,7 +1158,15 @@ test('keeps non-refresh terminal failures disabled while refreshed conflict trut
         pathname: '/enrollments',
         status: scenario.status,
       });
-      await enrollAction.click();
+      await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.request().method() === 'POST' &&
+            new URL(response.url()).pathname === '/enrollments' &&
+            response.status() === scenario.status,
+        ),
+        enrollAction.click(),
+      ]);
       const resultingAction = page.getByRole('button', { name: scenario.expected });
       if (scenario.status !== 409) await expect(resultingAction).toBeDisabled();
       else await expect(resultingAction).toBeEnabled();
