@@ -143,9 +143,9 @@ export function createIdentityAuthApi(options: CreateIdentityAuthApiOptions = {}
         signal,
         decode: decodeCsrf,
       });
-      if (csrfRefreshGeneration === generation) {
+      if (generation > installedCsrfTokenGeneration) {
         csrfToken = token;
-        installedCsrfTokenGeneration += 1;
+        installedCsrfTokenGeneration = generation;
       }
       return token;
     },

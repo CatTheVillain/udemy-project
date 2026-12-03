@@ -8,14 +8,17 @@ type FetchResult = ReturnType<typeof fetch>;
 interface Deferred<T> {
   readonly promise: Promise<T>;
   resolve(value: T): void;
+  reject(reason: unknown): void;
 }
 
 function createDeferred<T>(): Deferred<T> {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolver) => {
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((resolver, rejecter) => {
     resolve = resolver;
+    reject = rejecter;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 function jsonResponse(value: unknown, status = 200, headers?: HeadersInit): Response {
@@ -138,6 +141,61 @@ describe('BFI-002 identity auth transport', () => {
     await expect(
       api.register({ csrfToken: current, email: 'a@b.test', password: 'x' }),
     ).resolves.toEqual({ registered: true });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('accepts an earlier successful CSRF refresh when the later overlapping refresh fails', async () => {
+    const earlierResponse = createDeferred<Response>();
+    const laterResponse = createDeferred<Response>();
+    const fetchMock = vi
+      .fn<FetchArguments, FetchResult>()
+      .mockReturnValueOnce(earlierResponse.promise)
+      .mockReturnValueOnce(laterResponse.promise)
+      .mockResolvedValueOnce(jsonResponse({ data: { registered: true } }, 201));
+    const api = createIdentityAuthApi({ fetch: fetchMock });
+
+    const earlierRefresh = api.csrf();
+    const laterRefresh = api.csrf();
+    const laterFailure = expect(laterRefresh).rejects.toMatchObject({
+      kind: 'offline',
+      status: null,
+    });
+    laterResponse.reject(new TypeError('offline'));
+    await laterFailure;
+
+    earlierResponse.resolve(jsonResponse({ data: { csrfToken: 'earlier' } }));
+    const token = await earlierRefresh;
+
+    await expect(
+      api.register({ csrfToken: token, email: 'student@example.test', password: 'x' }),
+    ).resolves.toEqual({ registered: true });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not let an earlier refresh resurrect a newer token after the newer token is used', async () => {
+    const earlierResponse = createDeferred<Response>();
+    const laterResponse = createDeferred<Response>();
+    const fetchMock = vi
+      .fn<FetchArguments, FetchResult>()
+      .mockReturnValueOnce(earlierResponse.promise)
+      .mockReturnValueOnce(laterResponse.promise)
+      .mockResolvedValueOnce(jsonResponse({ data: { authenticated: true } }));
+    const api = createIdentityAuthApi({ fetch: fetchMock });
+
+    const earlierRefresh = api.csrf();
+    const laterRefresh = api.csrf();
+    laterResponse.resolve(jsonResponse({ data: { csrfToken: 'later' } }));
+    const laterToken = await laterRefresh;
+
+    await expect(
+      api.login({ csrfToken: laterToken, email: 'student@example.test', password: 'x' }),
+    ).resolves.toEqual({ authenticated: true });
+
+    earlierResponse.resolve(jsonResponse({ data: { csrfToken: 'earlier' } }));
+    const earlierToken = await earlierRefresh;
+    await expect(
+      api.register({ csrfToken: earlierToken, email: 'student@example.test', password: 'x' }),
+    ).rejects.toMatchObject({ kind: 'bad_request', status: null });
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
