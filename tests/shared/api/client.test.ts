@@ -143,7 +143,10 @@ describe('fetch API client', () => {
     };
 
     const first = client.request<TestCartItemResponse>(options);
-    const duplicate = client.request<TestCartItemResponse>(options);
+    const duplicate = client.request<TestCartItemResponse>({
+      ...options,
+      credentials: 'same-origin',
+    });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     firstResponse.resolve(new Response(JSON.stringify({ id: 8 }), { status: 200 }));
     await expect(Promise.all([first, duplicate])).resolves.toEqual([{ id: 8 }, { id: 8 }]);
@@ -152,6 +155,37 @@ describe('fetch API client', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     secondResponse.resolve(new Response(JSON.stringify({ id: 9 }), { status: 200 }));
     await expect(next).resolves.toEqual({ id: 9 });
+  });
+
+  it('does not coalesce matching in-flight requests when their credential modes differ', async () => {
+    const includeResponse = createDeferred<Response>();
+    const omitResponse = createDeferred<Response>();
+    const fetchMock = vi
+      .fn<FetchArguments, FetchResult>()
+      .mockReturnValueOnce(includeResponse.promise)
+      .mockReturnValueOnce(omitResponse.promise);
+    const client = createApiClient({ fetch: fetchMock });
+    const options = {
+      path: '/session-state',
+      authPolicy: 'public' as const,
+      dedupeKey: 'session-state',
+    };
+
+    const include = client.request<{ scope: string }>({ ...options, credentials: 'include' });
+    const omit = client.request<{ scope: string }>({ ...options, credentials: 'omit' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ credentials: 'include' });
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ credentials: 'omit' });
+    includeResponse.resolve(
+      new Response(JSON.stringify({ scope: 'cookie-session' }), { status: 200 }),
+    );
+    omitResponse.resolve(new Response(JSON.stringify({ scope: 'anonymous' }), { status: 200 }));
+
+    await expect(Promise.all([include, omit])).resolves.toEqual([
+      { scope: 'cookie-session' },
+      { scope: 'anonymous' },
+    ]);
   });
 
   it('notifies the session boundary on 401 and exposes a normalized error', async () => {

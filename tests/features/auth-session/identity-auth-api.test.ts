@@ -5,6 +5,19 @@ import { createIdentityAuthApi } from '../../../src/features/auth-session/identi
 type FetchArguments = Parameters<typeof fetch>;
 type FetchResult = ReturnType<typeof fetch>;
 
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  resolve(value: T): void;
+}
+
+function createDeferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolver) => {
+    resolve = resolver;
+  });
+  return { promise, resolve };
+}
+
 function jsonResponse(value: unknown, status = 200, headers?: HeadersInit): Response {
   return new Response(JSON.stringify(value), { status, headers });
 }
@@ -144,6 +157,40 @@ describe('BFI-002 identity auth transport', () => {
     await expect(api.login(input)).rejects.toMatchObject({ kind: 'bad_request', status: null });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    ['successful', 200, { data: { authenticated: true } }],
+    ['terminal 401', 401, { detail: 'invalid session' }],
+    ['terminal 403', 403, { detail: 'invalid CSRF token', code: 'CSRF_INVALID' }],
+  ] as const)(
+    'clears an installed token after a failed refresh and %s mutation',
+    async (outcome, status, body) => {
+      const mutationResponse = createDeferred<Response>();
+      const fetchMock = vi
+        .fn<FetchArguments, FetchResult>()
+        .mockResolvedValueOnce(jsonResponse({ data: { csrfToken: 'csrf' } }))
+        .mockReturnValueOnce(mutationResponse.promise)
+        .mockRejectedValueOnce(new TypeError('offline'))
+        .mockResolvedValueOnce(jsonResponse({ data: { registered: true } }, 201));
+      const api = createIdentityAuthApi({ fetch: fetchMock });
+      const input = { csrfToken: await api.csrf(), email: 'a@b.test', password: 'x' };
+
+      const mutation = api.login(input);
+      await expect(api.csrf()).rejects.toMatchObject({ kind: 'offline', status: null });
+      mutationResponse.resolve(jsonResponse(body, status));
+
+      if (outcome === 'successful') {
+        await expect(mutation).resolves.toEqual({ authenticated: true });
+      } else {
+        await expect(mutation).rejects.toMatchObject({ status });
+      }
+      await expect(api.register(input)).rejects.toMatchObject({
+        kind: 'bad_request',
+        status: null,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    },
+  );
 
   it.each([
     [403, 'CSRF_INVALID', undefined],

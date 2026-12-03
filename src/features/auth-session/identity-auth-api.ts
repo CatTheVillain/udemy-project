@@ -94,15 +94,16 @@ export function createIdentityAuthApi(options: CreateIdentityAuthApiOptions = {}
     maxSafeAttempts: 1,
   });
   let csrfToken: string | undefined;
-  let csrfGeneration = 0;
+  let csrfRefreshGeneration = 0;
+  let installedCsrfTokenGeneration = 0;
 
   function requireCurrentToken(input: IdentityAuthInput): number {
     if (csrfToken === undefined || input.csrfToken !== csrfToken) throw invalidCsrfTokenError();
-    return csrfGeneration;
+    return installedCsrfTokenGeneration;
   }
 
   function clearCurrentToken(token: string, generation: number): void {
-    if (csrfGeneration === generation && csrfToken === token) csrfToken = undefined;
+    if (installedCsrfTokenGeneration === generation && csrfToken === token) csrfToken = undefined;
   }
 
   async function submit<TResult>(
@@ -133,8 +134,8 @@ export function createIdentityAuthApi(options: CreateIdentityAuthApiOptions = {}
 
   return {
     async csrf(signal) {
-      const generation = csrfGeneration + 1;
-      csrfGeneration = generation;
+      const generation = csrfRefreshGeneration + 1;
+      csrfRefreshGeneration = generation;
       const token = await client.request<string>({
         path: '/api/v1/auth/csrf',
         credentials: 'include',
@@ -142,7 +143,10 @@ export function createIdentityAuthApi(options: CreateIdentityAuthApiOptions = {}
         signal,
         decode: decodeCsrf,
       });
-      if (csrfGeneration === generation) csrfToken = token;
+      if (csrfRefreshGeneration === generation) {
+        csrfToken = token;
+        installedCsrfTokenGeneration += 1;
+      }
       return token;
     },
     register: (input, signal) => submit('/api/v1/auth/register', input, signal, decodeRegistered),

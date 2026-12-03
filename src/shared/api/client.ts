@@ -291,7 +291,8 @@ export function createApiClient(config: ApiClientConfig = {}): ApiClient {
 
       const method = options.method ?? 'GET';
       const url = buildUrl(config.baseUrl ?? '', options.path, options.query);
-      const key = `${method}:${url}:${identity ?? `token:${token ?? 'anonymous'}`}:${options.dedupeKey}`;
+      const credentials = options.credentials ?? 'same-origin';
+      const key = `${method}:${url}:${identity ?? `token:${token ?? 'anonymous'}`}:credentials:${credentials}:${options.dedupeKey}`;
       const existing = inFlight.get(key);
       if (existing) {
         return existing as Promise<TResponse>;
