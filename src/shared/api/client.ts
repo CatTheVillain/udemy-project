@@ -16,6 +16,7 @@ export interface ApiRequestOptions<TBody = unknown, TResponse = unknown> {
   dedupeKey?: string;
   responseType?: ApiResponseType;
   authPolicy?: AuthPolicy;
+  credentials?: RequestCredentials;
   decode?: (value: unknown) => TResponse;
 }
 
@@ -212,6 +213,7 @@ export function createApiClient(config: ApiClientConfig = {}): ApiClient {
                 ? (options.body as BodyInit)
                 : JSON.stringify(options.body),
           signal: options.signal,
+          ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
         });
 
         if (!response.ok) {
@@ -289,7 +291,8 @@ export function createApiClient(config: ApiClientConfig = {}): ApiClient {
 
       const method = options.method ?? 'GET';
       const url = buildUrl(config.baseUrl ?? '', options.path, options.query);
-      const key = `${method}:${url}:${identity ?? `token:${token ?? 'anonymous'}`}:${options.dedupeKey}`;
+      const credentials = options.credentials ?? 'same-origin';
+      const key = `${method}:${url}:${identity ?? `token:${token ?? 'anonymous'}`}:credentials:${credentials}:${options.dedupeKey}`;
       const existing = inFlight.get(key);
       if (existing) {
         return existing as Promise<TResponse>;
